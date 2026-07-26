@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Campus Ride - Taxi Booking System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans antialiased text-gray-900">
+
+    <!-- Top Navigation Bar -->
+    <nav class="bg-indigo-600 text-white shadow-md px-6 py-4 flex justify-between items-center">
+        <h1 class="text-xl font-bold tracking-tight">🎓 Campus Ride</h1>
+        <div class="flex items-center gap-4">
+            <span id="session-info" class="text-sm font-medium bg-indigo-700 px-3 py-1.5 rounded-full">Loading...</span>
+            <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 text-white px-3 py-1.5 rounded-md text-xs font-semibold transition shadow-sm">
+                🚪 Log Out
+            </button>
+        </div>
+    </nav>
+
+    <main class="max-w-4xl mx-auto p-6">
+        
+        <!-- RIDER INTERFACE -->
+        <div id="rider-panel" class="hidden space-y-6">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h2 class="text-lg font-bold text-gray-800 mb-4">📍 Request a New Campus Ride</h2>
+                <form id="booking-form" onsubmit="handleBookRide(event)" class="space-y-4">
+                    <div>
+    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Pickup Landmark</label>
+    <select id="pickup" class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" required>
+        <option value="">Loading locations...</option>
+    </select>
+</div>
+<div>
+    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Drop-off Landmark</label>
+    <select id="dropoff" class="w-full bg-gray-50 border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" required>
+        <option value="">Loading locations...</option>
+    </select>
+</div>
+                    <button type="submit" class="w-full bg-indigo-600 text-white font-medium py-2.5 rounded-lg hover:bg-indigo-700 transition">
+                        Confirm & Book Taxi
+                    </button>
+                </form>
+            </div>
+
+            <div id="rider-status-card" class="hidden bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">Live Ride Status</h3>
+                <div class="flex items-center justify-between p-4 bg-indigo-50 border border-indigo-100 rounded-lg">
+                    <div>
+                        <p class="text-sm font-bold text-indigo-900" id="status-text">Searching for available drivers...</p>
+                        <p class="text-xs text-indigo-700 mt-1" id="driver-info">Your request is broadcasted to campus taxis.</p>
+                    </div>
+                    <div class="flex h-3 w-3 relative">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-3 w-3 bg-indigo-600" id="status-dot"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- DRIVER INTERFACE -->
+        <div id="driver-panel" class="hidden space-y-6">
+            
+            <!-- NEW: ACTIVE RIDE CONTAINER FOR DRIVER -->
+            <div id="driver-active-container" class="hidden bg-emerald-50 border border-emerald-200 p-6 rounded-xl shadow-sm">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <span class="bg-emerald-200 text-emerald-800 text-xs font-bold px-2.5 py-1 rounded-full uppercase">Active Trip In Progress</span>
+                        <h2 class="text-xl font-bold text-gray-800 mt-3" id="active-rider-name">Rider: Loading...</h2>
+                        <p class="text-sm text-gray-600 mt-2">🟢 <b>Pickup:</b> <span id="active-pickup">...</span></p>
+                        <p class="text-sm text-gray-600">🔴 <b>Drop-off:</b> <span id="active-dropoff">...</span></p>
+                    </div>
+                    <button id="end-ride-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 px-5 rounded-lg shadow transition">
+                        End & Complete Ride
+                    </button>
+                </div>
+            </div>
+
+            <!-- AVAILABLE REQUESTS CONTAINER -->
+            <div id="driver-queue-container" class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-gray-800">🚗 Available Ride Requests</h2>
+                    <button onclick="fetchAvailableRides()" class="text-xs text-indigo-600 font-semibold hover:underline">🔄 Refresh List</button>
+                </div>
+                <div id="rides-queue" class="space-y-3">
+                    <p class="text-sm text-gray-500 italic py-4 text-center">No active ride requests right now.</p>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        const API_BASE = "http://localhost/campus-taxi/api";
+        let currentUser = JSON.parse(localStorage.getItem('currentUser'));
+        let trackingInterval = null;
+        let activeBookingId = null;
+
+        if (!currentUser) { window.location.href = "login.html"; }
+
+        function handleLogout() {
+            clearInterval(trackingInterval);
+            localStorage.removeItem('currentUser');
+            window.location.href = "login.html";
+        }
+
+
+// 1. Add this function to pull latest points from your new database records
+async function fetchAndPopulateLocations() {
+    try {
+        const response = await fetch(`${API_BASE}/get_locations.php`);
+        const data = await response.json();
+        
+        if (data.status === "success") {
+            const pickupSelect = document.getElementById('pickup');
+            const dropoffSelect = document.getElementById('dropoff');
+            
+            // Map records into clean HTML layout option elements
+            const optionsHTML = data.locations.map(loc => 
+                `<option value="${loc.id}">${loc.landmark_name}</option>`
+            ).join('');
+            
+            pickupSelect.innerHTML = optionsHTML;
+            dropoffSelect.innerHTML = optionsHTML;
+            
+            // Minor utility: default select the second element for dropoff if available
+            if(data.locations.length > 1) {
+                dropoffSelect.selectedIndex = 1;
+            }
+        }
+    } catch (err) {
+        console.error("Failed loading campus map nodes:", err);
+    }
+}
+
+
+
+
+
+
+
+
+     // 2. Modify your existing initApp() function so it calls our new fetcher:
+function initApp() {
+    document.getElementById('session-info').innerText = `${currentUser.name} (${currentUser.role.toUpperCase()})`;
+    
+    if(currentUser.role === 'rider') {
+        document.getElementById('rider-panel').classList.remove('hidden');
+        fetchAndPopulateLocations(); // <-- ADD THIS LINE HERE
+    } else {
+        document.getElementById('driver-panel').classList.remove('hidden');
+        refreshDriverDashboard();
+        setInterval(refreshDriverDashboard, 5000);
+    }
+}
+
+
+
+
+        // --- RIDER LOGIC ---
+        async function handleBookRide(e) {
+            e.preventDefault();
+            const payload = {
+                rider_id: currentUser.id,
+                pickup_location_id: document.getElementById('pickup').value,
+                drop_location_id: document.getElementById('dropoff').value
+            };
+            try {
+                const response = await fetch(`${API_BASE}/create_booking.php`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                if (response.ok) {
+                    activeBookingId = result.booking_id;
+                    document.getElementById('rider-status-card').classList.remove('hidden');
+                    document.getElementById('status-text').innerText = "Searching for drivers...";
+                    document.getElementById('driver-info').innerText = "Your request is broadcasted to campus taxis.";
+                    clearInterval(trackingInterval);
+                    trackingInterval = setInterval(checkRideStatus, 3000);
+                } else { alert(result.message); }
+            } catch (err) { console.error(err); }
+        }
+
+        async function checkRideStatus() {
+            if (!activeBookingId) return;
+            try {
+                const response = await fetch(`${API_BASE}/get_pending_rides.php`);
+                const data = await response.json();
+                const missingFromPending = !data.rides.some(ride => ride.booking_id == activeBookingId);
+                
+                if (missingFromPending) {
+                    document.getElementById('status-text').innerText = "🎉 Ride Accepted!";
+                    document.getElementById('status-text').className = "text-sm font-bold text-emerald-900";
+                    document.getElementById('driver-info').innerText = "A campus driver has claimed your request and is en route.";
+                    document.getElementById('status-dot').className = "relative inline-flex rounded-full h-3 w-3 bg-emerald-500";
+                    clearInterval(trackingInterval);
+                }
+            } catch (err) { console.error(err); }
+        }
+
+        // --- DRIVER LOGIC ---
+        async function refreshDriverDashboard() {
+            try {
+                // First, check if this driver already has an accepted active ride running
+                const res = await fetch(`${API_BASE}/get_active_ride.php?driver_id=${currentUser.id}`);
+                const data = await res.json();
+
+                const activeBox = document.getElementById('driver-active-container');
+                const queueBox = document.getElementById('driver-queue-container');
+
+                if (data.status === "success" && data.has_active) {
+                    // Show Active box, hide the general marketplace queues
+                    activeBox.classList.remove('hidden');
+                    queueBox.classList.add('hidden');
+
+                    document.getElementById('active-rider-name').innerText = `Rider: ${data.ride.rider_name}`;
+                    document.getElementById('active-pickup').innerText = data.ride.pickup_location;
+                    document.getElementById('active-dropoff').innerText = data.ride.drop_location;
+
+                    // Bind End Ride Action click dynamically
+                    document.getElementById('end-ride-btn').onclick = () => {
+                        updateRideStatus(data.ride.booking_id, 'complete');
+                    };
+                } else {
+                    // No running rides? Display standard market options queue list
+                    activeBox.classList.add('hidden');
+                    queueBox.classList.remove('hidden');
+                    fetchAvailableRides();
+                }
+            } catch (err) { console.error(err); }
+        }
+
+        async function fetchAvailableRides() {
+            const queueContainer = document.getElementById('rides-queue');
+            try {
+                const response = await fetch(`${API_BASE}/get_pending_rides.php`);
+                const data = await response.json();
+                if (data.status === "success" && data.rides.length > 0) {
+                    queueContainer.innerHTML = data.rides.map(ride => `
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-gray-50 border border-gray-200 rounded-lg gap-4">
+                            <div>
+                                <p class="text-sm font-bold text-gray-700">Rider: ${ride.rider_name}</p>
+                                <p class="text-xs text-gray-500 mt-1">🟢 From: <span class="font-medium text-gray-800">${ride.pickup_location}</span></p>
+                                <p class="text-xs text-gray-500">🔴 To: <span class="font-medium text-gray-800">${ride.drop_location}</span></p>
+                            </div>
+                            <button onclick="updateRideStatus(${ride.booking_id}, 'accept')" class="bg-emerald-600 text-white font-medium text-xs px-4 py-2 rounded-md hover:bg-emerald-700 transition shadow-sm">
+                                Accept Ride
+                            </button>
+                        </div>
+                    `).join('');
+                } else {
+                    queueContainer.innerHTML = `<p class="text-sm text-gray-500 italic py-4 text-center">No active ride requests right now.</p>`;
+                }
+            } catch (err) { console.error(err); }
+        }
+
+        async function updateRideStatus(bookingId, action) {
+            const payload = { booking_id: bookingId, driver_id: currentUser.id, action: action };
+            try {
+                const response = await fetch(`${API_BASE}/update_booking.php`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                alert(result.message);
+                refreshDriverDashboard(); // Refresh full screen configuration view states
+            } catch (err) { console.error(err); }
+        }
+
+        window.onload = initApp;
+    </script>
+</body>
+</html>
